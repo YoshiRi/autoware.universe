@@ -40,6 +40,24 @@ autoware_agnocast_wrapper_register_node(${PROJECT_NAME}
   AGNOCAST_EXECUTOR AgnocastOnlyCallbackIsolatedExecutor
 )
 
+# Experimental merger. Keep the existing component and launch defaults unchanged.
+add_library(track_merger_core INTERFACE)
+target_include_directories(track_merger_core INTERFACE
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+)
+target_compile_features(track_merger_core INTERFACE cxx_std_17)
+
+add_executable(track_merger_node src/track_merger_node.cpp)
+ament_target_dependencies(track_merger_node rclcpp autoware_perception_msgs mussp)
+target_link_libraries(track_merger_node track_merger_core)
+install(TARGETS track_merger_node DESTINATION lib/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  add_executable(merger_scenarios test/merger_scenarios.cpp)
+  target_link_libraries(merger_scenarios track_merger_core)
+  add_test(NAME merger_scenarios COMMAND merger_scenarios)
+endif()
+
 autoware_ament_auto_package(INSTALL_TO_SHARE
   launch
   config
