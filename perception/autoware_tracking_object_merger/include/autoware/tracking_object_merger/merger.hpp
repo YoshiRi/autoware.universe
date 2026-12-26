@@ -44,6 +44,28 @@ public:
   template <class Solver>
   std::vector<Result<Payload>> process(Stamp now, const std::vector<Batch> & input, Solver solve)
   {
+    return processWith(
+      now, input,
+      [&](const auto & tracks, size_t source, const auto & batch) {
+        return association_.assign(tracks, source, batch, now, solve);
+      },
+      [&](auto & track, const auto & decision) {
+        auto result = fusion_.fuse(track, decision.eligible, now);
+        if (result) {
+          const auto & sample = track.history.at(result->winner).sample;
+          track.x = sample.x;
+          track.y = sample.y;
+        }
+        return result;
+      },
+      [](const auto &) { return false; });
+  }
+
+  // Inject sensor-specific scoring and output policies without exposing the track store.
+  template <class Assign, class Finish, class Remove>
+  std::vector<Result<Payload>> processWith(
+    Stamp now, const std::vector<Batch> & input, Assign assign, Finish finish, Remove remove)
+  {
     if (input.size() != count_ || (last_ && now <= *last_)) {
       throw std::invalid_argument("invalid source count or non-increasing timestamp");
     }
@@ -59,7 +81,7 @@ public:
         continue;
       }
       const auto & batch = *input[source];
-      const auto assignment = association_.assign(tracks_, source, batch, now, solve);
+      const auto assignment = assign(tracks_, source, batch);
       for (const auto & [i, j] : assignment.matches) {
         tracks_.at(i).history.insert_or_assign(source, Entry<Payload>{batch[j], now});
       }
@@ -81,14 +103,12 @@ public:
       const auto decision = lifecycle_.evaluate(track, now);
       track.support = decision.support;
       track.confirmed = decision.confirmed;
-      auto result = fusion_.fuse(track, decision.eligible, now);
+      auto result = finish(track, decision);
       if (result) {
-        const auto & sample = track.history.at(result->winner).sample;
-        track.x = sample.x;
-        track.y = sample.y;
         output.push_back(std::move(*result));
       }
     }
+    tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(), remove), tracks_.end());
     return output;
   }
 
