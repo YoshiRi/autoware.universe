@@ -67,6 +67,8 @@ struct Track
   Stamp support;
   bool confirmed;
   std::map<size_t, Entry<Payload>> history;
+  std::optional<Entry<Payload>> estimate{};
+  double probability = 0.0;
 };
 }  // namespace autoware::tracking_object_merger::core
 
