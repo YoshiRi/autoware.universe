@@ -60,6 +60,14 @@ if(BUILD_TESTING)
   add_executable(merger_components test/merger_components.cpp)
   target_link_libraries(merger_components track_merger_core)
   add_test(NAME merger_components COMMAND merger_components)
+
+  add_executable(lidar_radar_core_test test/lidar_radar.cpp)
+  target_link_libraries(lidar_radar_core_test track_merger_core)
+  add_test(NAME lidar_radar_core_test COMMAND lidar_radar_core_test)
+
+  add_executable(lidar_radar_pipeline_test test/lidar_radar_pipeline.cpp)
+  target_link_libraries(lidar_radar_pipeline_test ${PROJECT_NAME} track_merger_core)
+  add_test(NAME lidar_radar_pipeline_test COMMAND lidar_radar_pipeline_test)
 endif()
 
 autoware_ament_auto_package(INSTALL_TO_SHARE
