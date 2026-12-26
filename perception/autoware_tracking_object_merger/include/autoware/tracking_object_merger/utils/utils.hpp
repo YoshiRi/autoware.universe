@@ -48,7 +48,7 @@ namespace utils
 {
 // linear interpolation for tracked objects
 TrackedObject linearInterpolationForTrackedObject(
-  const TrackedObject & obj1, const TrackedObject & obj2);
+  const TrackedObject & obj1, const TrackedObject & obj2, double weight);
 
 // predict tracked objects
 TrackedObject predictPastOrFutureTrackedObject(const TrackedObject & obj, const double dt);
