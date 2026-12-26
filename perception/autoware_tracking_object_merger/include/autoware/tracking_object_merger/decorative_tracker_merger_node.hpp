@@ -16,6 +16,7 @@
 #define AUTOWARE__TRACKING_OBJECT_MERGER__DECORATIVE_TRACKER_MERGER_NODE_HPP_
 
 #include "autoware/tracking_object_merger/association/data_association.hpp"
+#include "autoware/tracking_object_merger/lidar_radar_pipeline.hpp"
 #include "autoware/tracking_object_merger/utils/tracker_state.hpp"
 #include "autoware/tracking_object_merger/utils/utils.hpp"
 #include "autoware_utils_diagnostics/diagnostics_interface.hpp"
@@ -94,6 +95,7 @@ private:
   MEASUREMENT_STATE sub_sensor_type_;
   std::vector<TrackerState> inner_tracker_objects_;
   std::unordered_map<std::string, std::unique_ptr<DataAssociation>> data_association_map_;
+  std::unique_ptr<LidarRadarPipeline> pipeline_;
   std::string base_link_frame_id_;
   std::string merge_frame_id_;
   // buffer to save the sub objects
