@@ -22,7 +22,9 @@
 #include <autoware_utils_math/normalization.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <stdexcept>
 #include <list>
 #include <memory>
 #include <unordered_map>
@@ -57,6 +59,14 @@ DataAssociation::DataAssociation(
   std::vector<double> max_velocity_diff_vector)
 : score_threshold_(0.01)
 {
+  const auto size = can_assign_vector.size();
+  const auto width = static_cast<size_t>(std::sqrt(size));
+  if (
+    size == 0 || width * width != size || max_dist_vector.size() != size ||
+    max_rad_vector.size() != size || min_iou_vector.size() != size ||
+    max_velocity_diff_vector.size() != size) {
+    throw std::invalid_argument("association matrices must have matching square dimensions");
+  }
   {
     const int assign_label_num = static_cast<int>(std::sqrt(can_assign_vector.size()));
     Eigen::Map<Eigen::MatrixXi> can_assign_matrix_tmp(
@@ -189,6 +199,10 @@ double DataAssociation::calcScoreBetweenObjects(
     autoware::object_recognition_utils::getHighestProbLabel(object0.classification);
 
   double score = 0.0;
+  // Unknown future message labels must not index beyond the loaded gate matrices.
+  if (object1_label >= can_assign_matrix_.rows() || object0_label >= can_assign_matrix_.cols()) {
+    return 0.0;
+  }
   if (can_assign_matrix_(object1_label, object0_label)) {
     const double max_dist = max_dist_matrix_(object1_label, object0_label);
     const double dist = autoware_utils_geometry::calc_distance2d(
