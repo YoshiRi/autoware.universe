@@ -56,6 +56,10 @@ if(BUILD_TESTING)
   add_executable(merger_scenarios test/merger_scenarios.cpp)
   target_link_libraries(merger_scenarios track_merger_core)
   add_test(NAME merger_scenarios COMMAND merger_scenarios)
+
+  add_executable(merger_components test/merger_components.cpp)
+  target_link_libraries(merger_components track_merger_core)
+  add_test(NAME merger_components COMMAND merger_components)
 endif()
 
 autoware_ament_auto_package(INSTALL_TO_SHARE
