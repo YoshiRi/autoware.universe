@@ -158,6 +158,26 @@ DecorativeTrackerMergerNode::DecorativeTrackerMergerNode(const rclcpp::NodeOptio
   // radar-radar association matrix
   set3dDataAssociation("radar-radar", data_association_map_);
 
+  if (declare_parameter<bool>("use_lidar_radar_core", false)) {
+    if (main_sensor_type != "lidar" || sub_sensor_type != "radar") {
+      throw std::invalid_argument("LiDAR/Radar core requires main=lidar, sub=radar");
+    }
+    const auto & params = tracker_state_parameter_;
+    core::RadarConfig config;
+    config.lidar = params.default_lidar_existence_probability;
+    config.radar = params.default_radar_existence_probability;
+    config.publish = params.publish_probability_threshold;
+    config.remove = params.remove_probability_threshold;
+    config.retention = LidarRadarPipeline::duration(params.max_dt);
+    config.decay_per_second = declare_parameter<double>(
+      "decay_per_second", params.decay_rate * 10.0);
+    config.velocity_ttl = LidarRadarPipeline::duration(
+      declare_parameter<double>("radar_velocity_ttl_sec", 0.3));
+    config.radar_spawn = declare_parameter<bool>("radar_spawn", true);
+    pipeline_ = std::make_unique<LidarRadarPipeline>(
+      config, sub_object_timeout_sec_, time_sync_threshold_, data_association_map_);
+  }
+
   // debug publisher
   processing_time_publisher_ =
     std::make_unique<autoware_utils_debug::BasicDebugPublisher<autoware::agnocast_wrapper::Node>>(
@@ -227,42 +247,56 @@ void DecorativeTrackerMergerNode::mainObjectsCallback(
         *main_objects, merge_frame_id_, tf_buffer_, transformed_objects)) {
     return;
   }
-  TrackedObjects::ConstSharedPtr transformed_main_objects =
-    std::make_shared<TrackedObjects>(transformed_objects);
+  auto output = ALLOCATE_OUTPUT_MESSAGE_UNIQUE(merged_object_pub_);
+  if (pipeline_) {
+    auto result = pipeline_->process(transformed_objects);
+    if (!result) {
+      RCLCPP_WARN(get_logger(), "Ignoring duplicate or out-of-order LiDAR timestamp");
+      return;
+    }
+    if (publish_interpolated_sub_objects_ && result->radar) {
+      auto debug_msg = ALLOCATE_OUTPUT_MESSAGE_UNIQUE(debug_object_pub_);
+      *debug_msg = std::move(*result->radar);
+      debug_object_pub_->publish(std::move(debug_msg));
+    }
+    *output = std::move(result->merged);
+  } else {
+    TrackedObjects::ConstSharedPtr transformed_main_objects =
+      std::make_shared<TrackedObjects>(transformed_objects);
 
-  // try to merge sub object
-  if (!sub_objects_buffer_.empty()) {
-    // get interpolated sub objects
-    // get newest sub objects which timestamp is earlier to main objects
-    TrackedObjects::ConstSharedPtr closest_time_sub_objects;
-    TrackedObjects::ConstSharedPtr closest_time_sub_objects_later;
-    for (const auto & sub_object : sub_objects_buffer_) {
-      if (getUnixTime(sub_object->header) < getUnixTime(transformed_main_objects->header)) {
-        closest_time_sub_objects = sub_object;
+    // try to merge sub object
+    if (!sub_objects_buffer_.empty()) {
+      // get interpolated sub objects
+      // get newest sub objects which timestamp is earlier to main objects
+      TrackedObjects::ConstSharedPtr closest_time_sub_objects;
+      TrackedObjects::ConstSharedPtr closest_time_sub_objects_later;
+      for (const auto & sub_object : sub_objects_buffer_) {
+        if (getUnixTime(sub_object->header) < getUnixTime(transformed_main_objects->header)) {
+          closest_time_sub_objects = sub_object;
+        } else {
+          closest_time_sub_objects_later = sub_object;
+          break;
+        }
+      }
+      // get delay compensated sub objects
+      const auto interpolated_sub_objects = interpolateObjectState(
+        closest_time_sub_objects, closest_time_sub_objects_later, transformed_main_objects->header);
+      if (interpolated_sub_objects.has_value()) {
+        // Merge sub objects
+        const auto & interp_sub_objs = interpolated_sub_objects.value();
+        auto debug_msg = ALLOCATE_OUTPUT_MESSAGE_UNIQUE(debug_object_pub_);
+        *debug_msg = interp_sub_objs;
+        debug_object_pub_->publish(std::move(debug_msg));
+        this->decorativeMerger(sub_sensor_type_, std::make_shared<TrackedObjects>(interp_sub_objs));
       } else {
-        closest_time_sub_objects_later = sub_object;
-        break;
+        RCLCPP_DEBUG(this->get_logger(), "interpolated_sub_objects is null");
       }
     }
-    // get delay compensated sub objects
-    const auto interpolated_sub_objects = interpolateObjectState(
-      closest_time_sub_objects, closest_time_sub_objects_later, transformed_main_objects->header);
-    if (interpolated_sub_objects.has_value()) {
-      // Merge sub objects
-      const auto & interp_sub_objs = interpolated_sub_objects.value();
-      auto debug_msg = ALLOCATE_OUTPUT_MESSAGE_UNIQUE(debug_object_pub_);
-      *debug_msg = interp_sub_objs;
-      debug_object_pub_->publish(std::move(debug_msg));
-      this->decorativeMerger(sub_sensor_type_, std::make_shared<TrackedObjects>(interp_sub_objs));
-    } else {
-      RCLCPP_DEBUG(this->get_logger(), "interpolated_sub_objects is null");
-    }
-  }
 
-  // try to merge main object
-  this->decorativeMerger(main_sensor_type_, transformed_main_objects);
-  auto output = ALLOCATE_OUTPUT_MESSAGE_UNIQUE(merged_object_pub_);
-  *output = getTrackedObjects(transformed_main_objects->header);
+    // try to merge main object
+    this->decorativeMerger(main_sensor_type_, transformed_main_objects);
+    *output = getTrackedObjects(transformed_main_objects->header);
+  }
   const auto output_stamp = output->header.stamp;
   merged_object_pub_->publish(std::move(output));
 
@@ -293,6 +327,12 @@ void DecorativeTrackerMergerNode::subObjectsCallback(
   TrackedObjects transformed_objects;
   if (!autoware::object_recognition_utils::transformObjects(
         *msg, merge_frame_id_, tf_buffer_, transformed_objects)) {
+    return;
+  }
+  if (pipeline_) {
+    pipeline_->pushRadar(transformed_objects);
+    updateDiagnostics();
+    diagnostics_interface_ptr_->publish(transformed_objects.header.stamp);
     return;
   }
   TrackedObjects::ConstSharedPtr transformed_sub_objects =
