@@ -26,17 +26,29 @@ public:
     const std::vector<Track<Payload>> & tracks, size_t source,
     const std::vector<Observation<Payload>> & batch, Stamp now, Solver && solve) const
   {
+    return assignWithScore(
+      tracks, source, batch, now, solve, [&](size_t, const auto & track, const auto & obs) {
+        const double distance = std::hypot(track.x - obs.x, track.y - obs.y);
+        return distance < gate_ ? 1.0 - distance / gate_ : 0.0;
+      });
+  }
+
+  template <class Payload, class Solver, class Score>
+  Assignment assignWithScore(
+    const std::vector<Track<Payload>> & tracks, size_t source,
+    const std::vector<Observation<Payload>> & batch, Stamp now, Solver && solve, Score score) const
+  {
     Scores scores(tracks.size(), std::vector<double>(batch.size()));
     for (size_t i = 0; i < tracks.size(); ++i) {
       const auto & track = tracks[i];
       const auto it = track.history.find(source);
       for (size_t j = 0; j < batch.size(); ++j) {
         const auto & obs = batch[j];
-        const double distance = std::hypot(track.x - obs.x, track.y - obs.y);
-        if (distance < gate_) {
+        const double value = score(i, track, obs);
+        if (std::isfinite(value) && value > 0) {
           const bool known = it != track.history.end() && now - it->second.stamp < retention_ &&
             obs.id != Id{} && it->second.sample.id == obs.id;
-          scores[i][j] = 1.0 - distance / gate_ + (known ? 1.0 : 0.0);
+          scores[i][j] = value + (known ? 1.0 : 0.0);
         }
       }
     }
